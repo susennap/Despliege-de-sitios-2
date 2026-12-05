@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pong</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#E6EEF2;--court:#CFE0E8;--line:#9DB8C6;--ink:#12263A;--me:#0E8F7E;--cpu:#C2476B;--ball:#12263A;--panel:rgba(230,238,242,.92);
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0B1A26;--court:#0F2A3D;--line:#2B4A60;--ink:#E7F1F5;--me:#7FDBCA;--cpu:#F29BB4;--ball:#FFFFFF;--panel:rgba(11,26,38,.92);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0B1A26;--court:#0F2A3D;--line:#2B4A60;--ink:#E7F1F5;--me:#7FDBCA;--cpu:#F29BB4;--ball:#FFFFFF;--panel:rgba(11,26,38,.92);color-scheme:dark}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;padding:16px}
+main{width:100%;max-width:800px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;font-family:"Press Start 2P",ui-monospace,monospace}
+.top h1{font-size:18px;margin:0;font-weight:400}
+.score{display:flex;gap:20px;font-size:16px}
+.score .me b{color:var(--me)}.score .cpu b{color:var(--cpu)}
+.score b{font-weight:400;font-size:22px;margin:0 6px}
+.wrap{position:relative;width:100%;aspect-ratio:8/5;border-radius:6px;overflow:hidden;border:2px solid var(--line)}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:none}
+.ov{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:20px;background:var(--panel)}
+[hidden]{display:none!important}
+.ov h2{margin:0;font:400 22px/1.3 "Press Start 2P",ui-monospace,monospace}
+.ov p{margin:0;max-width:34ch}
+.lv{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+button{font:inherit;color:var(--ink);background:transparent;border:2px solid var(--line);border-radius:4px;padding:8px 14px;cursor:pointer}
+button[aria-pressed="true"]{border-color:var(--me);background:var(--me);color:var(--bg)}
+#go{font-weight:600;border-color:var(--ink);padding:10px 22px}
+button:focus-visible{outline:3px solid var(--cpu);outline-offset:2px}
+.hint{margin:12px 0 0;font-size:14px;opacity:.75}
+.nav{margin:16px 0 0;font-weight:600}
+.nav a{color:var(--ink);text-underline-offset:4px}
+.nav a:focus-visible{outline:3px solid var(--cpu);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1>Pong</h1>
+    <div class="score" aria-live="polite"><span class="me">Tú<b id="sp">0</b></span><span class="cpu"><b id="sc">0</b>CPU</span></div>
+  </div>
+  <div class="wrap">
+    <canvas id="c" aria-label="Campo de juego"></canvas>
+    <div class="ov" id="ov">
+      <h2 id="ot">Pong</h2>
+      <p id="od">Mueve el ratón o el dedo, o usa W y S. Gana quien llegue a 7.</p>
+      <div class="lv" id="lv">
+        <button data-lv="facil" aria-pressed="false">Fácil</button>
+        <button data-lv="normal" aria-pressed="true">Normal</button>
+        <button data-lv="dificil" aria-pressed="false">Difícil</button>
+      </div>
+      <button id="go">Jugar</button>
+    </div>
+  </div>
+  <p class="hint">Mover: ratón, dedo, W/S o flechas. Pausa: P o Esc.</p>
+  <nav class="nav"><a href="snake.html">Jugar Snake</a></nav>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),ctx=cv.getContext('2d'),ov=$('ov'),go=$('go');
+const W=800,H=500,PW=12,PH=84,BR=7,PX=24,WIN=7,BASE=380,MAXS=760;
+const LV={facil:[230,70],normal:[320,38],dificil:[430,12]};
+let lv='normal',st='idle',ps=0,cs=0,pl=H/2,cp=H/2,bx=W/2,by=H/2,vx=0,vy=0,sp=BASE,wait=0,off=0,last=0;
+const col={},keys={up:false,dn:false};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+function colors(){const s=getComputedStyle(document.documentElement);
+  ['court','line','me','cpu','ball'].forEach(n=>col[n]=s.getPropertyValue('--'+n).trim());}
+colors();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',colors);
+
+function fit(){const r=cv.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);
+  cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);}
+new ResizeObserver(fit).observe(cv);fit();
+
+function show(t,d,b,lvOn){$('ot').textContent=t;$('od').textContent=d;$('od').hidden=!d;
+  go.textContent=b;$('lv').hidden=!lvOn;ov.hidden=false;go.focus();}
+function score(){$('sp').textContent=ps;$('sc').textContent=cs;}
+function serve(dir){bx=W/2;by=H/2;sp=BASE;const a=(Math.random()-.5)*.8;
+  vx=dir*sp*Math.cos(a);vy=sp*Math.sin(a);wait=.9;off=0;}
+function hit(p,dir,x){bx=x;const r=clamp((by-p)/(PH/2+BR),-1,1),a=r;
+  sp=Math.min(sp*1.06,MAXS);vx=dir*sp*Math.cos(a);vy=sp*Math.sin(a);
+  if(dir===1)off=(Math.random()*2-1)*LV[lv][1];}
+function point(dir){score();
+  if(ps>=WIN||cs>=WIN){st='over';
+    show(ps>cs?'Ganaste':'Perdiste','Resultado final: '+ps+' a '+cs+'.','Jugar otra vez',true);}
+  else serve(dir);}
+
+function step(dt){
+  if(keys.up||keys.dn)pl+=((keys.dn?1:0)-(keys.up?1:0))*480*dt;
+  pl=clamp(pl,PH/2,H-PH/2);
+  const [spd]=LV[lv],tg=vx>0?by+off:H/2,d=tg-cp,m=spd*dt*(vx>0?1:.4);
+  cp=clamp(cp+(Math.abs(d)<m?d:Math.sign(d)*m),PH/2,H-PH/2);
+  if(wait>0){wait-=dt;return;}
+  bx+=vx*dt;by+=vy*dt;
+  if(by<BR){by=BR;vy=-vy}
+  if(by>H-BR){by=H-BR;vy=-vy}
+  if(vx<0&&bx-BR<=PX+PW&&bx+BR>=PX&&Math.abs(by-pl)<=PH/2+BR)hit(pl,1,PX+PW+BR);
+  else if(vx>0&&bx+BR>=W-PX-PW&&bx-BR<=W-PX&&Math.abs(by-cp)<=PH/2+BR)hit(cp,-1,W-PX-PW-BR);
+  if(bx<-BR){cs++;point(-1)}
+  else if(bx>W+BR){ps++;point(1)}
+}
+function draw(){
+  const k=cv.width/W;ctx.setTransform(k,0,0,k,0,0);
+  ctx.fillStyle=col.court;ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle=col.line;ctx.lineWidth=4;ctx.setLineDash([14,14]);
+  ctx.beginPath();ctx.moveTo(W/2,0);ctx.lineTo(W/2,H);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle=col.me;ctx.fillRect(PX,pl-PH/2,PW,PH);
+  ctx.fillStyle=col.cpu;ctx.fillRect(W-PX-PW,cp-PH/2,PW,PH);
+  ctx.fillStyle=col.ball;ctx.fillRect(bx-BR,by-BR,BR*2,BR*2);
+}
+function loop(t){const dt=Math.min((t-last)/1000||0,.033);last=t;
+  if(st==='play')step(dt);draw();requestAnimationFrame(loop);}
+requestAnimationFrame(loop);
+
+function pause(){if(st!=='play')return;st='pause';show('En pausa','','Seguir',false);}
+function resume(){st='play';ov.hidden=true;last=performance.now();}
+go.addEventListener('click',()=>{
+  if(st==='pause'){resume();return;}
+  ps=cs=0;pl=cp=H/2;score();serve(Math.random()<.5?1:-1);resume();});
+$('lv').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  lv=b.dataset.lv;[...$('lv').children].forEach(x=>x.setAttribute('aria-pressed',x===b));});
+
+function move(e){const r=cv.getBoundingClientRect();pl=clamp((e.clientY-r.top)/r.height*H,PH/2,H-PH/2);}
+cv.addEventListener('pointermove',move);cv.addEventListener('pointerdown',move);
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(k==='w'||k==='arrowup'){keys.up=true;if(st==='play')e.preventDefault()}
+  else if(k==='s'||k==='arrowdown'){keys.dn=true;if(st==='play')e.preventDefault()}
+  else if(k==='p'||k==='escape'){st==='play'?pause():st==='pause'&&resume()}});
+addEventListener('keyup',e=>{const k=e.key.toLowerCase();
+  if(k==='w'||k==='arrowup')keys.up=false;
+  if(k==='s'||k==='arrowdown')keys.dn=false;});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+addEventListener('blur',pause);
+</script>
+</body>
+</html>
